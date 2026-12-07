@@ -2,7 +2,7 @@
 
 Pyudonim is a dependency-free Python 3.11+ desktop app and CLI for local, deterministic
 pseudonymization. No database, mapping files, telemetry, runtime network calls,
-application logs, or temporary files. This is **pseudonymization, not
+application logs, or raw-input temporary files. This is **pseudonymization, not
 anonymization or authorization to share data with an AI service**.
 Reusable template definitions can be saved explicitly as local JSON. Those
 files contain configuration metadata only, never input logs, keys, customer
@@ -20,6 +20,41 @@ terms, generated mappings, or manual replacement pairs.
 - Light and dark modes, with no runtime network calls or automatic configuration saves.
 
 ## Quick start
+
+### Download the Windows executable
+
+Download **Pyudonim.exe** from the
+[latest GitHub release](https://github.com/Whystech/Pyudonim/releases/latest).
+It is a portable Windows x64 GUI: no Python installation, installer, or
+administrator access is required. Save it to a user-writable folder and
+double-click it.
+
+The executable is **unsigned**. Windows SmartScreen or organizational security
+software may warn or block it; follow your organization's approval process.
+Do not disable security controls. A `SHA256SUMS.txt` asset accompanies the
+download. Compare its hash with:
+
+```powershell
+Get-FileHash .\Pyudonim.exe -Algorithm SHA256
+```
+
+Checksums help detect download changes; they are not a code signature or an
+independent guarantee that a release is trustworthy.
+
+On managed Windows devices, Application Control can block the extracted
+Python DLL even when the executable itself starts. Installing Python separately
+does not fix this bundle-policy restriction. Ask your IT/security team to
+review and approve the application; do not bypass the policy. For v0.1.0,
+the source test suite and package/checksum checks passed, but interactive
+executable testing on the build machine was blocked by Application Control.
+
+The single-file package extracts bundled Python/Tk libraries and application
+code to an OS temporary directory at startup. **It does not stage input,
+keys, or mappings there.** This packaging therefore is not suitable for a
+policy forbidding all temporary files, even though customer content remains
+subject to the memory-only boundaries described below.
+
+### Run from source
 
 On Windows, install Python 3.11 or newer with Tkinter, then clone and launch:
 
@@ -467,6 +502,26 @@ python -B -m unittest discover -s tests -v
 Tests use synthetic data. File/log/temp-file guards check application-controlled
 processing and verify that the CLI writes only transformed content, with
 exclusive output creation. They do not prove OS-level absence of persistence.
+
+## Build the Windows executable
+
+Use 64-bit Python on Windows with Tkinter. Build dependencies are optional and
+isolated in a local virtual environment; the app itself has no third-party
+runtime dependencies when run from source.
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install ".[build]"
+.\build.ps1
+```
+
+The script runs the full test suite and only packages if it passes. It creates
+`dist\Pyudonim.exe` and `dist\SHA256SUMS.txt` using the pinned PyInstaller version.
+If script execution is restricted, use your organization's approved PowerShell
+workflow rather than disabling policy. Keep `.venv`, `build`, and `dist` out of
+Git. Upload the executable and checksum as release assets, not source commits.
+Verify startup and basic GUI behavior before publishing; the script does not
+sign the executable.
 
 ## Reporting issues and contributing
 

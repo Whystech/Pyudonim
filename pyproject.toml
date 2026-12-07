@@ -9,6 +9,9 @@ description = "Local deterministic pseudonymization with typed templates and ses
 requires-python = ">=3.11"
 dependencies = []
 
+[project.optional-dependencies]
+build = ["pyinstaller==6.22.3"]
+
 [project.scripts]
 pyudonim = "pseudonym.cli:main"
 pseudonym = "pseudonym.cli:main"
