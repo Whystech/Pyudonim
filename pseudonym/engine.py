@@ -260,7 +260,10 @@ class Sanitizer:
         canonical = value.strip()
         if not canonical:
             return value
-        manual = self._manual_sensitive(canonical, "field:" + name.casefold())
+        manual = (
+            None if kind in {FieldType.JSON_DATA, FieldType.METADATA}
+            else self._manual_sensitive(canonical, "field:" + name.casefold())
+        )
         if manual is not None:
             replacement = manual
         else:
@@ -271,13 +274,26 @@ class Sanitizer:
 
     def _typed_value(self, kind: FieldType, value: str, field: str = "") -> str:
         replacement = self._transform_value(kind, value, field)
-        if kind not in {FieldType.SECRET, FieldType.PRESERVE, FieldType.VERSION, FieldType.URL}:
+        if kind not in {
+            FieldType.SECRET, FieldType.PRESERVE, FieldType.VERSION, FieldType.URL,
+            FieldType.JSON_DATA, FieldType.METADATA,
+        }:
             self._remember(value, replacement)
         return replacement
 
     def _transform_value(self, kind: FieldType, value: str, field: str = "") -> str:
         if kind == FieldType.SECRET:
             return "[REDACTED]"
+        if kind == FieldType.JSON_DATA:
+            try:
+                parsed = json.loads(
+                    value, object_pairs_hook=_unique_pairs, parse_constant=_reject_json_constant,
+                )
+                return json.dumps(self._metadata_json(parsed), ensure_ascii=True)
+            except (ValueError, RecursionError):
+                raise SanitizationError("A JSON_DATA field could not be processed safely.") from None
+        if kind == FieldType.METADATA:
+            return self._metadata_text(value, field)
         exact = self._manual_pattern.fullmatch(value) if self._manual_pattern is not None else None
         if exact is not None:
             return self._manual_output(exact)
@@ -347,7 +363,22 @@ class Sanitizer:
             username = manual_local if manual_local is not None else f"user-{self._token('email', canonical)}"
             self._remember(local, username)
             return f"{username}@{self._domain(domain)}"
+        if kind == FieldType.EMAIL_LIST:
+            parts = re.split(r'([;,])(?=(?:[^"]*"[^"]*")*[^"]*$)', value)
+            if any(not part.strip() for part in parts[::2]):
+                raise SanitizationError("An EMAIL_LIST field contains an empty address.")
+            return "".join(
+                self._field_email_part(part) if i % 2 == 0 else part
+                for i, part in enumerate(parts)
+            )
         if kind in {FieldType.DOMAIN, FieldType.HOSTNAME}:
+            if kind == FieldType.HOSTNAME:
+                try:
+                    ipaddress.ip_address(value)
+                except ValueError:
+                    pass
+                else:
+                    return self._typed_value(FieldType.IP, value)
             if re.fullmatch(_DOMAIN + r"\.?", value, re.IGNORECASE):
                 return self._domain(value)
             if kind == FieldType.HOSTNAME and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*", value):
@@ -388,7 +419,7 @@ class Sanitizer:
             if "@" in canonical and not re.search(r"\s", canonical):
                 local, domain = canonical.rsplit("@", 1)
                 canonical = local + "@" + domain.lower()
-                domain = self._typed_value(FieldType.DOMAIN, domain)
+                domain = self._typed_value(FieldType.HOSTNAME, domain)
                 replacement = f"message-{self._token('message-id', canonical)}@{domain}"
             else:
                 replacement = f"message-{self._token('message-id', canonical)}"
@@ -418,10 +449,131 @@ class Sanitizer:
             return f"{parsed.scheme}://{host}{port}/resource-{self._token('url', value)}"
         raise SanitizationError("Unsupported field type.")
 
+    def _field_email_part(self, value: str) -> str:
+        leading = value[:len(value) - len(value.lstrip())]
+        trailing = value[len(value.rstrip()):]
+        canonical = value.strip()
+        display = re.fullmatch(rf'(?P<name>"[^"]*"|[^"<>]+?)\s*<(?P<address>{_EMAIL})>', canonical)
+        if display:
+            name = self._typed_value(FieldType.NAME, display["name"].strip('"').strip())
+            replacement = name + " <" + self._typed_value(FieldType.EMAIL, display["address"]) + ">"
+        else:
+            replacement = self._typed_value(FieldType.EMAIL, canonical)
+        return leading + replacement + trailing
+
+    def _metadata_json(self, value: object, field: str = "") -> object:
+        if _secret_name(field) or self._field_rules.get(field.casefold()) == FieldType.SECRET:
+            return "[REDACTED]"
+        if isinstance(value, dict):
+            result: dict[str, object] = {}
+            labels = [
+                item for name, item in value.items() if name.casefold() in {"name", "key"}
+            ]
+            has_parameter_value = any(
+                name.casefold() in {"value", "oldvalue", "newvalue"} for name in value
+            )
+            if has_parameter_value and len(labels) > 1 and labels[0] != labels[1]:
+                raise SanitizationError("Metadata parameter labels are ambiguous.")
+            descriptor = labels[0] if labels and has_parameter_value else None
+            for name, item in value.items():
+                key = name if re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,127}", name) else (
+                    self._typed_value(FieldType.OTHER, name, "metadata-key")
+                )
+                if key in result:
+                    raise SanitizationError("Sanitized metadata keys would collide.")
+                if name.casefold() in {"name", "key"} and isinstance(item, str):
+                    # Preserve known parameter labels, never arbitrary user-supplied names.
+                    result[key] = item if item.casefold() in self._field_rules else (
+                        self._typed_value(FieldType.OTHER, item, "metadata-label")
+                    )
+                else:
+                    target = descriptor if name.casefold() in {"value", "oldvalue", "newvalue"} and (
+                        isinstance(descriptor, str)
+                    ) else name
+                    result[key] = self._metadata_json(item, target)
+            return result
+        if isinstance(value, list):
+            return [self._metadata_json(item, field) for item in value]
+        if value is None:
+            return None
+        kind = self._field_rules.get(field.casefold())
+        if _secret_name(field) or kind == FieldType.SECRET:
+            return "[REDACTED]"
+        if kind == FieldType.PRESERVE:
+            return self.text(value) if isinstance(value, str) else value
+        if isinstance(value, str) and value.lstrip().startswith(("{", "[")):
+            try:
+                nested = json.loads(
+                    value, object_pairs_hook=_unique_pairs, parse_constant=_reject_json_constant,
+                )
+            except json.JSONDecodeError:
+                pass
+            else:
+                return json.dumps(self._metadata_json(nested), ensure_ascii=True)
+        if isinstance(value, str) and kind not in {
+            None, FieldType.JSON_DATA, FieldType.METADATA,
+        }:
+            return self._field_text(field, value)
+        if isinstance(value, str) and not value.strip():
+            return value
+        return self._typed_value(
+            FieldType.OTHER,
+            value if isinstance(value, str) else json.dumps(value, ensure_ascii=True),
+            field or "metadata-value",
+        )
+
+    def _metadata_text(self, value: str, field: str) -> str:
+        if value.lstrip().startswith(("{", "[")):
+            try:
+                parsed = json.loads(
+                    value, object_pairs_hook=_unique_pairs, parse_constant=_reject_json_constant,
+                )
+            except json.JSONDecodeError:
+                pass
+            else:
+                return json.dumps(self._metadata_json(parsed), ensure_ascii=True)
+        parts = re.split(r"(;)", value)
+        output = []
+        for part in parts:
+            if part == ";" or not part.strip():
+                output.append(part)
+                continue
+            assignment = re.fullmatch(
+                r"(?P<prefix>\s*(?:[A-Za-z]:)?)(?P<key>[A-Za-z][A-Za-z0-9_.-]*)="
+                r"(?P<value>[\s\S]*)", part,
+            )
+            if assignment:
+                key, raw = assignment["key"], assignment["value"]
+                kind = self._field_rules.get(key.casefold())
+                if _secret_name(key) or kind == FieldType.SECRET:
+                    replacement = "[REDACTED]"
+                elif key.casefold() in {
+                    "msgrecipcount", "extrecipcount", "subrecipcount", "attachcount", "mimeparts",
+                    "e2elatency", "deliverylatency", "compcost", "bcl",
+                } and re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", raw):
+                    replacement = raw
+                elif key.casefold() in {
+                    "deliverypriority", "directionality", "includeinsla", "deliveredviahttps",
+                } and raw.casefold() in {
+                    "normal", "low", "high", "true", "false", "originating", "incoming", "undefined",
+                }:
+                    replacement = raw
+                else:
+                    replacement = self._typed_value(FieldType.OTHER, raw, key) if raw else raw
+                output.append(assignment["prefix"] + key + "=" + replacement)
+            else:
+                status = re.match(r"^(\s*[245][0-9]{2}(?:[ -][245]\.[0-9]\.[0-9]{1,3})?\s+)", part)
+                prefix = status[0] if status else ""
+                rest = part[len(prefix):]
+                output.append(prefix + self._typed_value(FieldType.OTHER, rest, field))
+        return "".join(output)
+
     def _replace(self, match: re.Match[str]) -> str:
         replacement = self._replace_match(match)
         if match.lastgroup in _DETECTOR_TYPE or (
-            match.lastgroup == "term" and self.template.term_type != FieldType.URL
+            match.lastgroup == "term" and self.template.term_type not in {
+                FieldType.URL, FieldType.JSON_DATA, FieldType.METADATA,
+            }
         ):
             self._remember(match.group(), replacement)
         return replacement
@@ -502,6 +654,10 @@ class Sanitizer:
             raise SanitizationError("Text could not be processed safely.") from None
 
     def _json_value(self, value: object, whole_field: str | None = None) -> object:
+        if whole_field and self._field_rules.get(whole_field.casefold()) in {
+            FieldType.JSON_DATA, FieldType.METADATA,
+        } and isinstance(value, (dict, list)):
+            return self._metadata_json(value)
         if isinstance(value, str):
             return self._field_text(whole_field, value) if whole_field else self.text(value)
         if isinstance(value, list):
@@ -546,7 +702,7 @@ class Sanitizer:
                 raise
             raise SanitizationError("JSON could not be processed safely.") from None
 
-    def _csv(self, content: str) -> str:
+    def _csv(self, content: str, *, as_text: bool = False) -> str:
         source = io.StringIO(content, newline="")
         output = io.StringIO(newline="")
         reader = csv.reader(source, strict=True)
@@ -558,14 +714,25 @@ class Sanitizer:
             sanitized_header = [self.text(cell) for cell in header]
             if len(set(sanitized_header)) != len(sanitized_header):
                 raise SanitizationError("Duplicate CSV headers are not supported.")
-            writer.writerow(sanitized_header)
-            for row in reader:
+            if not as_text:
+                writer.writerow(sanitized_header)
+            for record, row in enumerate(reader, start=1):
                 if len(row) != len(header):
                     raise SanitizationError("CSV rows must match the header width.")
-                writer.writerow(
+                cells = [
                     self._field_text(header[i], cell)
                     for i, cell in enumerate(row)
-                )
+                ]
+                if as_text:
+                    output.write(f"Record {record}\n")
+                    for name, cell in zip(sanitized_header, cells):
+                        output.write(
+                            f"{json.dumps(name, ensure_ascii=False)} : "
+                            f"{json.dumps(cell, ensure_ascii=False)}\n"
+                        )
+                    output.write("\n")
+                else:
+                    writer.writerow(cells)
         except csv.Error:
             raise SanitizationError("CSV could not be processed safely.") from None
         return output.getvalue()
@@ -713,8 +880,14 @@ class Sanitizer:
         result.append(self.text("".join(pending)))
         return "".join(result)
 
-    def sanitize(self, content: str, *, format: str = "txt") -> str:
+    def sanitize(
+        self, content: str, *, format: str = "txt", output_format: str | None = None
+    ) -> str:
         """Process supported UTF-8 content; errors contain no source excerpts."""
+        if output_format not in {None, format}:
+            if format == "csv" and output_format == "txt":
+                return self._csv(content, as_text=True)
+            raise SanitizationError("Only CSV input supports conversion to TXT output.")
         if format in {"txt", "log"}:
             return self._document_text(content)
         if format == "json":

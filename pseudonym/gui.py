@@ -19,7 +19,7 @@ from .templates import BUILTIN_TEMPLATES, Template
 
 _FORMATS = ("txt", "log", "json", "csv", "xml")
 _FILE_TYPES = [
-    ("Supported UTF-8 files", "*.txt *.log *.json *.csv *.xml"),
+    ("Supported text files (UTF-8 / UTF-16)", "*.txt *.log *.json *.csv *.xml"),
     ("All files", "*.*"),
 ]
 _LIGHT_COLORS = {
@@ -56,6 +56,7 @@ class PseudonymApp(ttk.Frame):
         self.key = tk.StringVar(value=os.environ.get("PSEUDONYM_KEY", ""))
         self.scope = tk.StringVar(value="default")
         self.format = tk.StringVar(value="txt")
+        self.csv_to_text = tk.BooleanVar(value=False)
         self.template_name = tk.StringVar(value="ExchangeOnline")
         self._templates = dict(BUILTIN_TEMPLATES)
         self.show_key = tk.BooleanVar(value=False)
@@ -64,12 +65,12 @@ class PseudonymApp(ttk.Frame):
         self.manual_original = tk.StringVar()
         self.manual_replacement = tk.StringVar()
         self._manual_rules: dict[str, tuple[str, str]] = {}
-        self.status = tk.StringVar(value="Open a UTF-8 file or paste text to begin.")
+        self.status = tk.StringVar(value="Open a UTF-8 / UTF-16 file or paste text to begin.")
         self._configure_window()
         self._build()
         self._apply_theme()
         for variable in (
-            self.key, self.scope, self.format, self.template_name,
+            self.key, self.scope, self.format, self.csv_to_text, self.template_name,
             self.manual_original, self.manual_replacement,
         ):
             variable.trace_add("write", self._settings_changed)
@@ -242,7 +243,7 @@ class PseudonymApp(ttk.Frame):
         ).grid(row=1, column=1, columnspan=3, sticky="w", pady=(5, 12))
         ttk.Label(settings, text="Scope").grid(row=2, column=0, sticky="w")
         ttk.Entry(settings, textvariable=self.scope).grid(row=2, column=1, sticky="ew")
-        ttk.Label(settings, text="Format").grid(row=2, column=2, padx=10)
+        ttk.Label(settings, text="Input format").grid(row=2, column=2, padx=10)
         ttk.Combobox(
             settings, textvariable=self.format, values=_FORMATS, state="readonly", width=14
         ).grid(row=2, column=3, sticky="ew")
@@ -256,6 +257,11 @@ class PseudonymApp(ttk.Frame):
         ttk.Button(template_actions, text="New", command=self._new_template).pack(side="left")
         ttk.Button(template_actions, text="Edit / save", command=self._edit_template).pack(side="left", padx=5)
         ttk.Button(template_actions, text="Load...", command=self._load_template).pack(side="left")
+        self.csv_text_option = ttk.Checkbutton(
+            settings, text="CSV to readable text (.txt) - otherwise keep input format",
+            variable=self.csv_to_text, state="disabled",
+        )
+        self.csv_text_option.grid(row=4, column=1, columnspan=3, sticky="w", pady=(8, 0))
 
         rules = ttk.Notebook(self)
         self.rules = rules
@@ -417,6 +423,10 @@ class PseudonymApp(ttk.Frame):
         self.status.set("Input or settings changed. Sanitize again to create a current preview.")
 
     def _settings_changed(self, *_: str) -> None:
+        is_csv = self.format.get() == "csv"
+        self.csv_text_option.configure(state="normal" if is_csv else "disabled")
+        if not is_csv and self.csv_to_text.get():
+            self.csv_to_text.set(False)
         self._invalidate()
 
     def _text_changed(self, event: tk.Event) -> None:
@@ -477,7 +487,7 @@ class PseudonymApp(ttk.Frame):
 
     def _open_file(self) -> None:
         selected = filedialog.askopenfilename(
-            parent=self.root, title="Open UTF-8 source", filetypes=_FILE_TYPES
+            parent=self.root, title="Open UTF-8 / UTF-16 source", filetypes=_FILE_TYPES
         )
         if not selected:
             return
@@ -614,11 +624,14 @@ class PseudonymApp(ttk.Frame):
             return
         revision = self._revision
         format = self.format.get()
+        output_format = "txt" if self.csv_to_text.get() else format
         self.sanitize_button.configure(state="disabled")
         self.status.set("Sanitizing locally. No source content is written to disk.")
-        self._future = self._executor.submit(engine.sanitize, content, format=format)
+        self._future = self._executor.submit(
+            engine.sanitize, content, format=format, output_format=output_format
+        )
         self._pending_engine = engine
-        self._poll_id = self.after(60, self._poll, revision, format)
+        self._poll_id = self.after(60, self._poll, revision, output_format)
 
     def _selected_template(self) -> Template:
         template = self._templates.get(self.template_name.get())
@@ -655,7 +668,9 @@ class PseudonymApp(ttk.Frame):
         self._result_format = format
         self._set_preview(result)
         self.review_button.configure(state="normal")
-        self.status.set("Preview ready. Review for missed sensitive content before enabling export.")
+        self.status.set(
+            f"{format.upper()} preview ready. Review for missed sensitive content before export."
+        )
 
     def _review_changed(self) -> None:
         enabled = self._result is not None and self.reviewed.get()

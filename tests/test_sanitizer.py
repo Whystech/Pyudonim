@@ -570,6 +570,18 @@ class CliTests(unittest.TestCase):
                     self.assertEqual(main(["--format", "txt", "--output", "out.txt"]), 2)
         opened.assert_not_called()
 
+    def test_invalid_utf16_and_nul_input_do_not_open_output(self):
+        for data in (
+            b"\xff\xfeA", b"\xfe\xff\x00",
+            b'Name,value\nbad\x00input,value',
+            "Name,value".encode("utf-32"),
+        ):
+            with self.subTest(data=data), patch.object(Path, "open") as opened:
+                status, _, stderr = self.run_cli(data, format="csv")
+                self.assertEqual(status, 2)
+                self.assertIn("Error:", stderr)
+                opened.assert_not_called()
+
     def test_oversized_input_does_not_export(self):
         with patch("pseudonym.local_io.MAX_INPUT_BYTES", 8), patch.object(Path, "open") as opened:
             status, _, stderr = self.run_cli(b"raw-sensitive-marker")

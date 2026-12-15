@@ -26,9 +26,36 @@ def read_input(path: Path | None) -> str:
     if len(data) > MAX_INPUT_BYTES:
         raise SanitizationError("Input exceeds the 16 MiB limit.")
     try:
-        return data.decode("utf-8-sig")
+        if data.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
+            raise SanitizationError("UTF-32 input is not supported. Use UTF-8 or UTF-16.")
+        if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+            content = data.decode("utf-16")
+        else:
+            # BOM-less Windows exports commonly start with ASCII column names.
+            sample = data[:64]
+            if (
+                len(sample) >= 8 and len(sample) % 2 == 0
+                and all(sample[::2]) and not any(sample[1::2])
+            ):
+                content = data.decode("utf-16-le")
+            elif (
+                len(sample) >= 8 and len(sample) % 2 == 0
+                and not any(sample[::2]) and all(sample[1::2])
+            ):
+                content = data.decode("utf-16-be")
+            else:
+                content = data.decode("utf-8-sig")
+        if "\x00" in content:
+            raise SanitizationError(
+                "Input contains NUL characters or an ambiguous encoding. Re-export as UTF-8 "
+                "or UTF-16 with a byte-order mark."
+            )
+        return content
     except UnicodeError:
-        raise SanitizationError("Input must be valid UTF-8.") from None
+        raise SanitizationError(
+            "Input must be valid UTF-8 or UTF-16. For UTF-16, use a byte-order mark "
+            "when the encoding cannot be recognized."
+        ) from None
 
 
 def write_output(path: Path, content: str) -> None:

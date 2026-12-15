@@ -20,6 +20,87 @@ KEY = bytes(range(32))
 
 
 class TemplateTests(unittest.TestCase):
+    def test_trace_message_ids_accept_single_label_hosts_in_csv_and_text(self):
+        source = (
+            'message_id,Status\r\n'
+            '"<synthetic-id@MAILNODE01>",Delivered\r\n'
+            '"<another-id@relay.example.com>",Pending\r\n'
+        )
+        engine = Sanitizer(KEY)
+        csv_output = engine.sanitize(source, format="csv")
+        rows = list(csv.reader(io.StringIO(csv_output, newline="")))
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(rows[0], ["message_id", "Status"])
+        self.assertRegex(rows[1][0], r"^<message-[0-9a-f]{24}@host-[0-9a-f]{24}>$")
+        self.assertEqual(rows[1][1], "Delivered")
+        self.assertEqual(rows[2][1], "Pending")
+        host = engine.sanitize("ServerName : MAILNODE01").split(" : ")[1]
+        self.assertTrue(rows[1][0].endswith("@" + host + ">"))
+        self.assertEqual(
+            rows[2][0], engine.sanitize("MessageId : <another-id@relay.example.com>").split(" : ")[1]
+        )
+        readable = engine.sanitize(source, format="csv", output_format="txt")
+        self.assertIn(rows[1][0], readable)
+        for raw in ("synthetic-id", "MAILNODE01", "another-id", "relay.example.com"):
+            self.assertNotIn(raw, csv_output)
+            self.assertNotIn(raw, readable)
+
+    def test_csv_stays_csv_unless_readable_text_is_explicitly_requested(self):
+        source = io.StringIO(newline="")
+        writer = csv.writer(source)
+        writer.writerow(["SenderAddress", "Subject", "Status", "TechnicalNotes", "Empty"])
+        writer.writerow([
+            "avery@contoso.com", "Private subject", "Delivered",
+            'First, "quoted" line\r\nSecond line', "",
+        ])
+        writer.writerow(["<>", "Another subject", "Pending", "tab\tvalue", ""])
+        engine = Sanitizer(KEY)
+        content = source.getvalue()
+        csv_output = engine.sanitize(content, format="csv")
+        rows = list(csv.reader(io.StringIO(csv_output, newline="")))
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(rows[1][3:], ['First, "quoted" line\r\nSecond line', ""])
+        self.assertEqual(rows[2][0], "<>")
+        self.assertEqual(rows[2][2:], ["Pending", "tab\tvalue", ""])
+        self.assertNotIn("Private subject", csv_output)
+        readable = engine.sanitize(content, format="csv", output_format="txt")
+        self.assertEqual(readable.count("Record "), 2)
+        self.assertIn('"TechnicalNotes" : "First, \\"quoted\\" line\\r\\nSecond line"', readable)
+        self.assertIn('"Empty" : ""', readable)
+        self.assertIn('"Status" : "Delivered"', readable)
+        self.assertIn(rows[1][0], readable)
+        self.assertNotIn("avery@contoso.com", readable)
+        self.assertNotIn("Private subject", readable)
+        for output_format in (None, "txt"):
+            with self.subTest(output_format=output_format), self.assertRaises(SanitizationError):
+                engine.sanitize("SenderAddress,Subject\none", format="csv", output_format=output_format)
+        with self.assertRaisesRegex(SanitizationError, "Only CSV"):
+            engine.sanitize("{}", format="json", output_format="txt")
+
+    def test_cli_explicit_csv_to_text_and_default_csv_file_exports(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            source = path / "trace.csv"
+            source.write_text('SenderAddress,Subject,Status\navery@contoso.com,"Private, subject",Delivered\n')
+            for output_format in (None, "txt"):
+                output = path / ("sanitized.txt" if output_format else "sanitized.csv")
+                args = [
+                    sys.executable, "-B", "-m", "pseudonym",
+                    "--input", str(source), "--format", "csv", "--output", str(output),
+                ]
+                if output_format:
+                    args.extend(["--output-format", output_format])
+                result = subprocess.run(
+                    args, capture_output=True, env=dict(os.environ, PSEUDONYM_KEY=KEY.hex()),
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                text = output.read_text()
+                self.assertNotIn("Private, subject", text)
+                if output_format:
+                    self.assertIn("Record 1", text)
+                else:
+                    self.assertEqual(list(csv.reader(io.StringIO(text)))[1][2], "Delivered")
+
     def test_templates_are_metadata_only_and_reject_invalid_schemas(self):
         template = Template(
             "Network",

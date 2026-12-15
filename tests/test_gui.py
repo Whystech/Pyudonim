@@ -1,5 +1,6 @@
 from concurrent.futures import Future
 import contextlib
+import csv
 import io
 import json
 import os
@@ -77,6 +78,43 @@ class GuiTests(unittest.TestCase):
             self.assertEqual(list(Path(directory).iterdir()), [output])
         self.assertEqual(self.error_dialog.call_count, 2)
 
+    def test_csv_file_exports_csv_by_default_and_text_only_when_explicit(self):
+        content = 'SenderAddress,Subject,Status\navery@contoso.com,"Private, subject",Delivered\n'
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "trace.csv"
+            source.write_text(content)
+            with patch("pseudonym.gui.filedialog.askopenfilename", return_value=str(source)):
+                self.app._open_file()
+            self.root.update()
+            self.assertEqual(self.app.format.get(), "csv")
+            self.assertFalse(self.app.csv_to_text.get())
+            for as_text in (False, True):
+                self.app.csv_to_text.set(as_text)
+                self.sanitize()
+                self.assertFalse(self.app.reviewed.get())
+                self.review()
+                extension = "txt" if as_text else "csv"
+                output = Path(directory) / f"sanitized.{extension}"
+                with patch(
+                    "pseudonym.gui.filedialog.asksaveasfilename", return_value=str(output)
+                ) as dialog:
+                    self.app._export()
+                self.assertEqual(dialog.call_args.kwargs["defaultextension"], "." + extension)
+                self.assertEqual(self.app._result_format, extension)
+                exported = output.read_text()
+                self.assertNotIn("Private, subject", exported)
+                if as_text:
+                    self.assertIn("Record 1", exported)
+                else:
+                    self.assertEqual(list(csv.reader(io.StringIO(exported)))[1][2], "Delivered")
+            self.app.csv_to_text.set(False)
+            self.assertIsNone(self.app._result)
+            self.assertFalse(self.app.reviewed.get())
+            self.app.csv_to_text.set(True)
+            self.app.format.set("json")
+            self.assertFalse(self.app.csv_to_text.get())
+            self.assertEqual(str(self.app.csv_text_option["state"]), "disabled")
+
     def test_every_setting_and_input_change_invalidates_review(self):
         mutations = (
             lambda: self.app.key.set(bytes(reversed(KEY)).hex()),
@@ -144,6 +182,30 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(self.app.format.get(), "json")
         self.assertIn("july@contoso.com", self.app.source.get("1.0", "end-1c"))
         self.assertIsNone(self.app._result)
+
+    def test_utf16_csv_loads_without_nuls_and_exports_utf8_csv(self):
+        content = 'SenderAddress,Subject,Status\r\navery@contoso.com,"Private, résumé",Delivered\r\n'
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "trace.csv"
+            for encoding in ("utf-16", "utf-16-le", "utf-16-be"):
+                with self.subTest(encoding=encoding):
+                    source.write_bytes(content.encode(encoding))
+                    with patch("pseudonym.gui.filedialog.askopenfilename", return_value=str(source)):
+                        self.app._open_file()
+                    self.root.update()
+                    self.assertEqual(self.app.source.get("1.0", "end-1c"), content)
+                    self.assertEqual(self.app.format.get(), "csv")
+                    self.sanitize()
+                    self.review()
+                    output = Path(directory) / f"sanitized-{encoding}.csv"
+                    with patch(
+                        "pseudonym.gui.filedialog.asksaveasfilename", return_value=str(output)
+                    ):
+                        self.app._export()
+                    exported = output.read_bytes().decode("utf-8")
+                    self.assertNotIn("\x00", exported)
+                    self.assertNotIn("Private, résumé", exported)
+                    self.assertEqual(list(csv.reader(io.StringIO(exported)))[1][2], "Delivered")
 
     def test_preview_does_not_log_or_stage_source_content(self):
         self.source("july@contoso.com")

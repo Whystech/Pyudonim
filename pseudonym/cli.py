@@ -17,9 +17,13 @@ def main(argv: list[str] | None = None) -> int:
         description="Pyudonim: local pseudonymization. Output still requires human review.",
         epilog="Do not put customer values or keys in command-line arguments.",
     )
-    parser.add_argument("--input", type=Path, help="Existing UTF-8 input; otherwise read stdin.")
+    parser.add_argument("--input", type=Path, help="Existing UTF-8 or UTF-16 input; otherwise read stdin.")
     parser.add_argument("--output", type=Path, required=True, help="New sanitized file; never overwritten.")
     parser.add_argument("--format", choices=("txt", "log", "json", "csv", "xml"), required=True)
+    parser.add_argument(
+        "--output-format", choices=("txt", "log", "json", "csv", "xml"),
+        help="Default: preserve input format. CSV input can optionally be converted to txt.",
+    )
     parser.add_argument("--scope", default="default", help="Stable non-customer scope identifier.")
     templates = parser.add_mutually_exclusive_group()
     templates.add_argument("--template", choices=tuple(BUILTIN_TEMPLATES), help="Default: ExchangeOnline.")
@@ -35,7 +39,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         engine = Sanitizer(key_from_hex(key_hex), scope=args.scope, template=template)
         content = read_input(args.input)
-        sanitized = engine.sanitize(content, format=args.format)
+        sanitized = engine.sanitize(content, format=args.format, output_format=args.output_format)
         # Complete processing before opening the destination; never stage raw input.
         write_output(args.output, sanitized)
     except SanitizationError as error:

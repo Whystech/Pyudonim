@@ -27,6 +27,9 @@ class FieldType(StrEnum):
     OTHER = "OTHER"
     NET_ID = "NET_ID"
     LEGACY_DN = "LEGACY_DN"
+    EMAIL_LIST = "EMAIL_LIST"
+    JSON_DATA = "JSON_DATA"
+    METADATA = "METADATA"
 
 
 DETECTOR_TYPES = (
@@ -152,7 +155,7 @@ EXCHANGE_ONLINE = Template(
         FieldType.GUID,
         "ExchangeGuid DatabaseGuid ArchiveGuid ArchiveDatabaseGuid DisabledArchiveGuid "
         "ExternalDirectoryObjectId Guid ExchangeObjectId MessageTraceId NetworkMessageId "
-        "Network_message_id TenantId MailboxGuid",
+        "Network_message_id TenantId MailboxGuid tenant_id",
     )
     + _rules(
         FieldType.EMAIL,
@@ -162,7 +165,17 @@ EXCHANGE_ONLINE = Template(
     )
     + _rules(FieldType.MESSAGE_ID, "Message_id Message-ID OriginalMessageId")
     + _rules(FieldType.IP, "FromIP ToIP ClientIP OriginalClientIP OriginalServerIP")
+    + _rules(FieldType.IP, "client_ip server_ip original_client_ip original_server_ip")
     + _rules(FieldType.HOSTNAME, "ServerName OriginatingServer MailboxMoveRemoteHostName")
+    + _rules(FieldType.HOSTNAME, "client_hostname server_hostname")
+    + _rules(FieldType.EMAIL, "sender_address return_path")
+    + _rules(FieldType.EMAIL_LIST, "recipient_address related_recipient_address")
+    + _rules(FieldType.OTHER, "message_subject")
+    + _rules(FieldType.IDENTIFIER, "connector_id")
+    + _rules(
+        FieldType.METADATA,
+        "source_context recipient_status reference message_info custom_data Details",
+    )
     + _rules(FieldType.NET_ID, "NetID")
     + _rules(FieldType.LEGACY_DN, "LegacyExchangeDN ServerLegacyDN")
     + _rules(FieldType.VERSION, "ExchangeVersion AdminDisplayVersion")
@@ -181,4 +194,125 @@ EXCHANGE_ONLINE = Template(
     + _rules(FieldType.OTHER, "MailTip RetentionComment"),
 )
 
-BUILTIN_TEMPLATES = {template.name: template for template in (EXCHANGE_ONLINE, GENERAL)}
+def _preset(name: str, *groups: tuple[FieldRule, ...]) -> Template:
+    rules = {rule.name.casefold(): rule for rule in GENERAL.fields}
+    for group in groups:
+        rules.update((rule.name.casefold(), rule) for rule in group)
+    return Template(name, tuple(rules.values()))
+
+
+def _named(kind: FieldType, *names: str) -> tuple[FieldRule, ...]:
+    return tuple(FieldRule(name, kind) for name in names)
+
+
+_AUDIT_TECHNICAL = _rules(
+    FieldType.PRESERVE,
+    "Operation Operations RecordType Workload ResultStatus UserType LogonType InternalLogonType "
+    "Version CreationTime StartTime EndTime AuthType TokenType ExternalAccess CrossMailboxOperation "
+    "OperationCount RecipientCount RecipientsCount Size SizeInBytes FileSize Severity RuleMode "
+    "IsRecord IsViewableByExternalUsers SaveToSentItems",
+)
+MICROSOFT365_AUDIT = _preset(
+    "Microsoft365Audit",
+    _rules(FieldType.JSON_DATA, "AuditData"),
+    _rules(FieldType.IDENTIFIER, "RecordId UserKey ObjectId SessionId CorrelationId"),
+    _rules(FieldType.NAME, "UserId UserIds AssociatedAdminUnitsNames"),
+    _rules(FieldType.OTHER, "AssociatedAdminUnits"),
+    _AUDIT_TECHNICAL,
+)
+MAIL_SECURITY = _preset(
+    "MailSecurity",
+    _named(
+        FieldType.EMAIL_LIST, "Recipients", "To", "Cc", "Sender", "Recipient",
+        "Sender address", "Sender mail from address",
+    ),
+    _named(FieldType.NAME, "Sender display name", "Sender tags", "Recipient tags"),
+    _named(FieldType.DOMAIN, "Sender domain", "Sender mail from domain"),
+    _named(FieldType.IP, "Sender IP"),
+    _named(FieldType.MESSAGE_ID, "Message ID", "Internet message ID"),
+    _named(FieldType.GUID, "Network message ID", "Sender Object Id", "Recipient Object Id"),
+    _named(
+        FieldType.IDENTIFIER, "Alert ID", "File hash", "Exchange transport rule", "Connector",
+        "Data loss prevention rule",
+    ),
+    _named(
+        FieldType.METADATA, "Context", "URLs", "Details", "Additional actions", "Threats",
+        "File threats", "Final system override", "Tenant system override(s)", "User system override(s)",
+    ),
+)
+MAILBOX_REPORTS = _preset(
+    "MailboxReports",
+    _named(FieldType.NAME, "User Principal Name", "Email address"),
+    _named(FieldType.NAME, "Display Name", "User name"),
+    _named(FieldType.OTHER, "Added via"),
+)
+IDENTITY_AUDIT = _preset(
+    "IdentityAudit",
+    _rules(
+        FieldType.IDENTIFIER,
+        "CorrelationId ActorObjectId ActorHomeTenantId ActorServicePrincipalId "
+        "Target1ObjectId Target2ObjectId Target3ObjectId",
+    ),
+    _rules(
+        FieldType.NAME,
+        "ActorDisplayName ActorHomeTenantName ActorServicePrincipalName "
+        "Target1DisplayName Target2DisplayName Target3DisplayName",
+    ),
+    _rules(
+        FieldType.EMAIL,
+        "ActorUserPrincipalName Target1UserPrincipalName Target2UserPrincipalName Target3UserPrincipalName",
+    ),
+    _named(FieldType.METADATA, "ResultReason", "User Agent"),
+    tuple(
+        FieldRule(f"Target{target}ModifiedProperty{prop}{suffix}", FieldType.METADATA)
+        for target in range(1, 4) for prop in range(1, 6) for suffix in ("OldValue", "NewValue")
+    ),
+    tuple(FieldRule(f"AdditionalDetail{i}Value", FieldType.METADATA) for i in range(1, 7)),
+)
+CALENDAR_DIAGNOSTICS = _preset(
+    "CalendarDiagnostics",
+    _rules(
+        FieldType.IDENTIFIER,
+        "CalendarLogRequestId CleanGlobalObjectId GlobalObjectId ExternalSharingMasterId",
+    ),
+    _rules(
+        FieldType.NAME,
+        "ParentDisplayName OriginalParentDisplayName Location ResponsibleUserName ReceivedBy "
+        "ReceivedRepresenting From",
+    ),
+    _rules(FieldType.EMAIL_LIST, "Sender"),
+    _rules(
+        FieldType.METADATA,
+        "DisplayAttendeesAll ShortClientInfoString LogClientInfoString RecurrencePattern",
+    ),
+    _rules(FieldType.OTHER, "SubjectProperty AppointmentRecurrenceBlob"),
+)
+RESOURCE_DIAGNOSTICS = _preset(
+    "ResourceDiagnostics",
+    _rules(FieldType.IDENTIFIER, "environmentId resourceId userId"),
+    _rules(FieldType.JSON_DATA, "attributes context"),
+    _rules(FieldType.METADATA, "userAgent"),
+)
+SUPPORT_CASES = _preset(
+    "SupportCases",
+    _named(FieldType.IDENTIFIER, "Case number"),
+    _named(FieldType.OTHER, "Customer title", "Internal title", "Priority Reason"),
+)
+POWERSHELL_FORMATTING = _preset(
+    "PowerShellFormatting",
+    _rules(
+        FieldType.OTHER,
+        "pageHeaderEntry pageFooterEntry autosizeInfo shapeInfo groupingEntry",
+    ),
+)
+DNS_DIAGNOSTICS = _preset("DNSDiagnostics", _named(FieldType.METADATA, "MX records"))
+APPLICATION_USAGE = _preset("ApplicationUsage", _rules(FieldType.GUID, "TenantID AppID"))
+DIRECTORY_EXPORT = _preset("DirectoryExport", _rules(FieldType.GUID, "GUID"))
+
+BUILTIN_TEMPLATES = {
+    template.name: template for template in (
+        EXCHANGE_ONLINE, GENERAL, MICROSOFT365_AUDIT, MAIL_SECURITY, MAILBOX_REPORTS,
+        IDENTITY_AUDIT, CALENDAR_DIAGNOSTICS, RESOURCE_DIAGNOSTICS, SUPPORT_CASES,
+        POWERSHELL_FORMATTING, DNS_DIAGNOSTICS, APPLICATION_USAGE, DIRECTORY_EXPORT,
+    )
+}
