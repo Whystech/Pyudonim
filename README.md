@@ -66,7 +66,6 @@ Templates are selected manually, not detected automatically.
 | IdentityAudit | Identity activity with actor/target fields |
 | CalendarDiagnostics | Calendar diagnostic logs |
 | ResourceDiagnostics | Resource activity with `attributes` and `context` |
-| SupportCases | Case numbers, customer titles, and internal titles |
 | DirectoryExport | Name, GUID, and email lookup lists |
 | ApplicationUsage | Tenant/application usage reports |
 | DNSDiagnostics | MX-record CSVs |
