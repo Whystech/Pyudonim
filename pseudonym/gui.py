@@ -220,7 +220,7 @@ class PseudonymApp(ttk.Frame):
         ttk.Label(
             self,
             text="Pseudonymization is not anonymization. Names, free text, and unknown secrets "
-            "can remain. Review every output before sharing.",
+            "can remain. Review every output.",
             style="Warning.TLabel",
             wraplength=1060,
         ).grid(row=1, column=0, sticky="ew", pady=(0, 14))
@@ -237,8 +237,8 @@ class PseudonymApp(ttk.Frame):
         ttk.Button(settings, text="New session key", command=self._generate_key).grid(row=0, column=3)
         ttk.Label(
             settings,
-            text="64 hex characters. Reuse the same key and scope for consistent results. "
-            "Keys are never saved by this app.",
+            text="64 hex characters. Reuse the same key and scope for consistent results or if reverse lookup is needed. "
+            "Keys are never saved by this app. Export them securely.",
             style="Subtitle.TLabel",
         ).grid(row=1, column=1, columnspan=3, sticky="w", pady=(5, 12))
         ttk.Label(settings, text="Scope").grid(row=2, column=0, sticky="w")
@@ -365,7 +365,7 @@ class PseudonymApp(ttk.Frame):
         self.export_button.grid(row=0, column=4, sticky="e")
         self.review_button = ttk.Checkbutton(
             self,
-            text="I have reviewed this preview for remaining sensitive content.",
+            text="Content reviewed for sensitive information.",
             variable=self.reviewed,
             command=self._review_changed,
             state="disabled",
@@ -483,7 +483,7 @@ class PseudonymApp(ttk.Frame):
         ):
             return
         self.key.set(secrets.token_hex(32))
-        self.status.set("Session key generated, not saved. Reuse it for future consistency.")
+        self.status.set("Session key generated. Save it securely. Reuse it for future consistency.")
 
     def _open_file(self) -> None:
         selected = filedialog.askopenfilename(
