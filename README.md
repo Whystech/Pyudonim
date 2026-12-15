@@ -5,6 +5,8 @@ Runs locally on Windows, with a desktop GUI and an optional CLI.
 
 **Always review the output before sharing. Pseudonymization is not anonymization.**
 
+**The list of fields/identifiers is not comprehensive. It covers general M365/Networking logging. Always validate with your own eyes.**
+
 ## Start the app
 
 ### From source (latest features)
@@ -38,9 +40,9 @@ Get-FileHash .\Pyudonim.exe -Algorithm SHA256
 
 1. Click **New session key**, or enter your existing 64-character hexadecimal key.
    The app does not save it.
-2. Set **Scope**, for example `case-001`. Same key + scope + rules gives consistent
+2. Set **Scope**, for example `int-001`. Same key + scope + rules gives consistent
    pseudonyms across files. Use a different scope for a separate investigation.
-   Do not put customer information in the scope.
+   Do not put sensitive information in the scope.
 3. Choose a **Template** from the table below.
 4. Click **Open file...**, or paste into **Original input**.
    For pasted content, choose the correct **Input format** yourself.
@@ -157,11 +159,9 @@ discards them; retaining the key alone cannot recover them.
 - Keys, input, and reverse mappings remain in process memory. Python cannot
   guarantee secure erasure; Windows paging, crash dumps, and clipboard history
   are outside the app's control.
-- The single-file executable extracts bundled code/libraries to an OS temporary
-  folder, not customer input. It is unsuitable for policies banning all temp files.
 - **Clear content** clears all four panes, terms, manual rules, and mappings,
   but retains the key, scope, and templates. It does not clear clipboard history.
 - Unrecognized names, free text, paths, structural keys, and custom columns can
-  remain visible. Review every output and follow your organization's sharing policy.
+  remain visible. Review every output.
 - Export creates a new file only. An I/O failure can leave a partial sanitized file.
 
