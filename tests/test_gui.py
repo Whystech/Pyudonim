@@ -415,6 +415,27 @@ class GuiTests(unittest.TestCase):
             tuple(map(int, canvas.cget("scrollregion").split())), canvas.bbox(window)
         )
 
+    def test_default_window_shows_all_panes_and_review_actions_without_scrolling(self):
+        self.root.deiconify()
+        self.root.update()
+        canvas = self.app._canvas
+        self.assertLessEqual(self.app.winfo_reqheight(), canvas.winfo_height())
+        self.assertLessEqual(self.app.winfo_reqwidth(), canvas.winfo_width())
+        for widget in (
+            self.app.source, self.app.preview, self.app.reverse_input,
+            self.app.restored_output, self.app.sanitize_button, self.app.review_button,
+            self.app.export_button,
+        ):
+            with self.subTest(widget=str(widget)):
+                self.assertGreater(widget.winfo_height(), 20)
+                self.assertLessEqual(
+                    widget.winfo_rooty() + widget.winfo_height(),
+                    canvas.winfo_rooty() + canvas.winfo_height(),
+                )
+        self.root.geometry("940x720")
+        self.root.update()
+        self.assertGreater(self.app.winfo_height(), canvas.winfo_height())
+
     def test_theme_switch_updates_controls_and_editors_without_invalidating_work(self):
         self.source("avery@contoso.com")
         self.sanitize()

@@ -23,24 +23,24 @@ _FILE_TYPES = [
     ("All files", "*.*"),
 ]
 _LIGHT_COLORS = {
-    "background": "#f3f5f9", "foreground": "#17263d", "field": "#ffffff",
-    "panel": "#e4e9f1", "hover": "#d3ddeb", "border": "#a7b3c5",
-    "muted": "#526078", "accent": "#225ec7", "accent_hover": "#174b9f",
-    "warning": "#fff2d6", "warning_text": "#704600", "badge": "#156046",
+    "background": "#f5f5f5", "foreground": "#242424", "field": "#ffffff",
+    "panel": "#ebebeb", "hover": "#dedede", "border": "#c5c5c5",
+    "muted": "#595959", "accent": "#245f9e", "accent_hover": "#1b4b7e",
+    "warning": "#fff4d9", "warning_text": "#694f19",
 }
 _DARK_COLORS = {
-    "background": "#18202c", "foreground": "#e7edf7", "field": "#101722",
-    "panel": "#293548", "hover": "#384963", "border": "#576880",
-    "muted": "#afbdd1", "accent": "#285fc2", "accent_hover": "#204d9e",
-    "warning": "#44351b", "warning_text": "#ffe0a1", "badge": "#8fdfba",
+    "background": "#252525", "foreground": "#ededed", "field": "#1b1b1b",
+    "panel": "#333333", "hover": "#414141", "border": "#555555",
+    "muted": "#b7b7b7", "accent": "#326da8", "accent_hover": "#285c90",
+    "warning": "#3b3321", "warning_text": "#f0d394",
 }
 
 
 class PseudonymApp(ttk.Frame):
     def __init__(self, root: tk.Tk) -> None:
         container = ttk.Frame(root)
-        canvas = tk.Canvas(container, highlightthickness=0, background="#f3f5f9")
-        super().__init__(canvas, padding=20)
+        canvas = tk.Canvas(container, highlightthickness=0, background=_LIGHT_COLORS["background"])
+        super().__init__(canvas, padding=16)
         self._container = container
         self._canvas = canvas
         self.root = root
@@ -82,17 +82,17 @@ class PseudonymApp(ttk.Frame):
 
     def _configure_window(self) -> None:
         self.root.title("Pyudonim")
-        self.root.geometry("1180x820")
+        self.root.geometry("1180x900")
         self.root.minsize(940, 720)
         style = ttk.Style(self.root)
         style.theme_use("clam")
         style.configure(".", font=("Segoe UI", 10))
-        style.configure("Title.TLabel", font=("Segoe UI", 23, "bold"))
-        style.configure("Badge.TLabel", font=("Segoe UI", 10, "bold"))
-        style.configure("Warning.TLabel", padding=12)
-        style.configure("TButton", padding=(14, 8))
-        style.configure("TLabelframe", padding=12)
+        style.configure("Title.TLabel", font=("Segoe UI", 20, "bold"))
+        style.configure("Warning.TLabel", padding=(10, 8))
+        style.configure("TButton", padding=(10, 5))
+        style.configure("TLabelframe", padding=10, borderwidth=1, relief="solid")
         style.configure("TLabelframe.Label", font=("Segoe UI", 10, "bold"))
+        style.configure("TNotebook.Tab", padding=(10, 4))
         self._container.pack(fill="both", expand=True)
         canvas = self._canvas
         scrollbar = ttk.Scrollbar(self._container, orient="vertical", command=canvas.yview)
@@ -118,12 +118,11 @@ class PseudonymApp(ttk.Frame):
         for name in ("TFrame", "TLabel", "TLabelframe", "TLabelframe.Label", "TNotebook", "TPanedwindow"):
             style.configure(name, background=bg, foreground=fg)
         style.configure("Subtitle.TLabel", foreground=colors["muted"])
-        style.configure("Badge.TLabel", foreground=colors["badge"])
         style.configure(
             "Warning.TLabel", background=colors["warning"], foreground=colors["warning_text"]
         )
         for name in ("TEntry", "TCombobox"):
-            style.configure(name, fieldbackground=field, foreground=fg, insertcolor=fg)
+            style.configure(name, fieldbackground=field, foreground=fg, insertcolor=fg, padding=4)
             style.map(
                 name,
                 fieldbackground=[("disabled", panel), ("readonly", field)],
@@ -173,6 +172,7 @@ class PseudonymApp(ttk.Frame):
                 background=colors["field"], foreground=fg, insertbackground=fg,
                 selectbackground=colors["accent"], selectforeground="white",
                 inactiveselectbackground=colors["panel"],
+                highlightbackground=colors["border"], highlightcolor=colors["accent"],
             )
         elif isinstance(widget, tk.Scrollbar) and not isinstance(widget, ttk.Widget):
             widget.configure(
@@ -205,25 +205,19 @@ class PseudonymApp(ttk.Frame):
 
     def _build(self) -> None:
         header = ttk.Frame(self)
-        header.grid(row=0, column=0, sticky="ew", pady=(0, 14))
+        header.grid(row=0, column=0, sticky="ew", pady=(0, 10))
         header.columnconfigure(0, weight=1)
         ttk.Label(header, text="Pyudonim", style="Title.TLabel").grid(sticky="w")
-        ttk.Label(
-            header, text="", style="Subtitle.TLabel"
-        ).grid(row=1, column=0, sticky="w")
-        ttk.Label(header, text="", style="Badge.TLabel").grid(
-            row=0, column=1, rowspan=2, sticky="e"
-        )
         ttk.Checkbutton(
             header, text="Dark mode", variable=self.dark_mode, command=self._apply_theme
-        ).grid(row=0, column=2, rowspan=2, sticky="e", padx=(12, 0))
+        ).grid(row=0, column=1, sticky="e", padx=(12, 0))
         ttk.Label(
             self,
             text="Pseudonymization is not anonymization. Names, free text, and unknown secrets "
             "can remain. Review every output.",
             style="Warning.TLabel",
             wraplength=1060,
-        ).grid(row=1, column=0, sticky="ew", pady=(0, 14))
+        ).grid(row=1, column=0, sticky="ew", pady=(0, 10))
 
         settings = ttk.LabelFrame(self, text="Transformation settings")
         settings.grid(row=2, column=0, sticky="ew", pady=(0, 12))
@@ -237,8 +231,8 @@ class PseudonymApp(ttk.Frame):
         ttk.Button(settings, text="New session key", command=self._generate_key).grid(row=0, column=3)
         ttk.Label(
             settings,
-            text="64 hex characters. Reuse the same key and scope for consistent results or if reverse lookup is needed. "
-            "Keys are never saved by this app. Export them securely.",
+            text="64 hex characters. Reuse key and scope for consistent results. "
+            "Keys are not saved; keep yours securely.",
             style="Subtitle.TLabel",
         ).grid(row=1, column=1, columnspan=3, sticky="w", pady=(5, 12))
         ttk.Label(settings, text="Scope").grid(row=2, column=0, sticky="w")
@@ -308,7 +302,7 @@ class PseudonymApp(ttk.Frame):
             frame.bind("<Configure>", lambda event: self.after_idle(self._fit_rules))
         self.after_idle(self._fit_rules)
 
-        panes = ttk.Panedwindow(self, orient="vertical", height=560)
+        panes = ttk.Panedwindow(self, orient="vertical", height=320)
         panes.grid(row=4, column=0, sticky="nsew")
         forward_panes = ttk.Panedwindow(panes, orient="horizontal")
         reverse_panes = ttk.Panedwindow(panes, orient="horizontal")
@@ -320,9 +314,9 @@ class PseudonymApp(ttk.Frame):
             frame.columnconfigure(0, weight=1)
             frame.rowconfigure(0, weight=1)
             forward_panes.add(frame, weight=1)
-        self.source = self._text_widget(source_frame)
+        self.source = self._text_widget(source_frame, height=6)
         self.source.grid(row=0, column=0, sticky="nsew")
-        self.preview = self._text_widget(preview_frame)
+        self.preview = self._text_widget(preview_frame, height=6)
         self.preview.configure(state="disabled")
         self.preview.grid(row=0, column=0, sticky="nsew")
         self.copy_button = ttk.Button(
@@ -330,17 +324,17 @@ class PseudonymApp(ttk.Frame):
         )
         self.copy_button.grid(row=1, column=0, sticky="e", pady=(8, 0))
         reverse_frame = ttk.LabelFrame(reverse_panes, text="3. Reverse lookup input")
-        restored_frame = ttk.LabelFrame(reverse_panes, text="4. Restored output ")
+        restored_frame = ttk.LabelFrame(reverse_panes, text="4. Restored output")
         for frame in (reverse_frame, restored_frame):
             frame.columnconfigure(0, weight=1)
             frame.rowconfigure(0, weight=1)
             reverse_panes.add(frame, weight=1)
-        self.reverse_input = self._text_widget(reverse_frame, height=8)
+        self.reverse_input = self._text_widget(reverse_frame, height=4)
         self.reverse_input.grid(row=0, column=0, sticky="nsew")
         ttk.Button(reverse_frame, text="Restore values (text only)", command=self._restore).grid(
             row=1, column=0, sticky="e", pady=(8, 0)
         )
-        self.restored_output = self._text_widget(restored_frame, height=8)
+        self.restored_output = self._text_widget(restored_frame, height=4)
         self.restored_output.configure(state="disabled")
         self.restored_output.grid(row=0, column=0, sticky="nsew")
         self.copy_restored_button = ttk.Button(
@@ -385,6 +379,7 @@ class PseudonymApp(ttk.Frame):
             height=height,
             font=("Consolas", 10),
             relief="flat",
+            highlightthickness=1,
             padx=10,
             pady=10,
         )
