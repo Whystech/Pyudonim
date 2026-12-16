@@ -28,13 +28,20 @@ Download **Pyudonim.exe** from [Releases](https://github.com/Whystech/Pyudonim/r
 No Python installation is needed.
 
 The executable may lag behind source changes. It is unsigned, and Windows
-Application Control blocked runtime verification of v0.1.0 on the build machine.
+Application Control blocked runtime verification of v0.1.0 and v0.1.1 on the build machine.
 If security software blocks it, ask IT to approve it; do not bypass the policy.
 The accompanying `SHA256SUMS.txt` can be compared with:
 
 ```powershell
 Get-FileHash .\Pyudonim.exe -Algorithm SHA256
 ```
+
+### Build a local release
+
+With the build dependencies installed in `.venv` (`pip install ".[build]"`),
+run `.\build.ps1` to test and package the Windows executable. Copy
+`dist\Pyudonim.exe` and `dist\SHA256SUMS.txt` into the versioned release folder.
+The v0.1.1 artifacts are in `releases\v0.1.1`.
 
 ## How to use
 
