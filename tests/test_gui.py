@@ -50,11 +50,9 @@ class GuiTests(unittest.TestCase):
             time.sleep(0.01)
         self.assertIsNone(self.app._future, "Sanitization did not complete")
 
-    def review(self):
-        self.app.reviewed.set(True)
-        self.app._review_changed()
-
-    def test_preview_requires_review_before_exclusive_export(self):
+    def test_current_preview_can_be_exported_without_review_checkbox_and_never_overwrites(self):
+        self.app._export()
+        self.error_dialog.assert_called_once()
         self.source('{"email":"july@contoso.com","password":"synthetic-secret"}')
         self.app.format.set("json")
         self.sanitize()
@@ -62,10 +60,8 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(parsed["email"], Sanitizer(KEY).text("july@contoso.com"))
         self.assertEqual(parsed["password"], "[REDACTED]")
         self.assertEqual(str(self.app.preview["state"]), "disabled")
-        self.assertEqual(str(self.app.export_button["state"]), "disabled")
-        self.app._export()
-        self.error_dialog.assert_called_once()
-        self.review()
+        self.assertEqual(str(self.app.export_button["state"]), "normal")
+        self.assertEqual(str(self.app.copy_button["state"]), "normal")
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "sanitized.json"
             with patch("pseudonym.gui.filedialog.asksaveasfilename", return_value=str(output)):
@@ -91,8 +87,6 @@ class GuiTests(unittest.TestCase):
             for as_text in (False, True):
                 self.app.csv_to_text.set(as_text)
                 self.sanitize()
-                self.assertFalse(self.app.reviewed.get())
-                self.review()
                 extension = "txt" if as_text else "csv"
                 output = Path(directory) / f"sanitized.{extension}"
                 with patch(
@@ -109,13 +103,13 @@ class GuiTests(unittest.TestCase):
                     self.assertEqual(list(csv.reader(io.StringIO(exported)))[1][2], "Delivered")
             self.app.csv_to_text.set(False)
             self.assertIsNone(self.app._result)
-            self.assertFalse(self.app.reviewed.get())
+            self.assertEqual(str(self.app.export_button["state"]), "disabled")
             self.app.csv_to_text.set(True)
             self.app.format.set("json")
             self.assertFalse(self.app.csv_to_text.get())
             self.assertEqual(str(self.app.csv_text_option["state"]), "disabled")
 
-    def test_every_setting_and_input_change_invalidates_review(self):
+    def test_every_setting_and_input_change_invalidates_output(self):
         mutations = (
             lambda: self.app.key.set(bytes(reversed(KEY)).hex()),
             lambda: self.app.scope.set("case-2"),
@@ -130,14 +124,13 @@ class GuiTests(unittest.TestCase):
             with self.subTest(mutation=mutate):
                 self.source("july@contoso.com")
                 self.sanitize()
-                self.review()
                 self.assertEqual(str(self.app.export_button["state"]), "normal")
                 mutate()
                 self.root.update()
                 self.assertIsNone(self.app._result)
-                self.assertFalse(self.app.reviewed.get())
                 self.assertEqual(self.app.preview.get("1.0", "end-1c"), "")
                 self.assertEqual(str(self.app.export_button["state"]), "disabled")
+                self.assertEqual(str(self.app.copy_button["state"]), "disabled")
                 self.app.manual_original.set("")
                 self.app.manual_replacement.set("")
 
@@ -196,7 +189,6 @@ class GuiTests(unittest.TestCase):
                     self.assertEqual(self.app.source.get("1.0", "end-1c"), content)
                     self.assertEqual(self.app.format.get(), "csv")
                     self.sanitize()
-                    self.review()
                     output = Path(directory) / f"sanitized-{encoding}.csv"
                     with patch(
                         "pseudonym.gui.filedialog.asksaveasfilename", return_value=str(output)
@@ -227,7 +219,6 @@ class GuiTests(unittest.TestCase):
     def test_failed_open_invalidates_old_preview_without_exposing_paths(self):
         self.source("july@contoso.com")
         self.sanitize()
-        self.review()
         with (
             patch("pseudonym.gui.filedialog.askopenfilename", return_value="source.json"),
             patch.object(Path, "open", side_effect=OSError("raw-sensitive-marker")),
@@ -264,7 +255,7 @@ class GuiTests(unittest.TestCase):
         for value in ("A confidential report", "Another private sentence", "Customer Name"):
             self.assertNotIn(value, result)
         self.assertIn("entity-", result)
-        self.assertFalse(self.app.reviewed.get())
+        self.assertEqual(str(self.app.export_button["state"]), "normal")
         self.app.terms.insert("end", "\n:")
         self.root.update()
         self.sanitize()
@@ -286,12 +277,11 @@ class GuiTests(unittest.TestCase):
             self.sanitize()
         self.assertEqual(self.app.preview.get("1.0", "end-1c"), "jack@domain2.com server1")
         self.assertEqual(len(self.app.manual_table.get_children()), 2)
-        self.review()
         self.app.manual_table.selection_set("jason@domain.com")
         self.root.update()
         self.app.manual_replacement.set("jason1")
         self.assertTrue(self.app._save_manual_rule())
-        self.assertFalse(self.app.reviewed.get())
+        self.assertEqual(str(self.app.export_button["state"]), "disabled")
         self.assertIsNone(self.app._result)
         self.sanitize()
         self.assertEqual(self.app.preview.get("1.0", "end-1c"), "jason1 server1")
@@ -344,16 +334,15 @@ class GuiTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "No session mappings"):
             self.app._reverse_lookup.restore(pseudonym)
 
-    def test_copy_requires_review_or_sensitive_confirmation_without_touching_real_clipboard(self):
+    def test_copy_requires_current_result_or_sensitive_confirmation_without_touching_real_clipboard(self):
         self.source("avery@contoso.com")
-        self.sanitize()
         with (
             patch.object(self.root, "clipboard_clear") as clear,
             patch.object(self.root, "clipboard_append") as append,
         ):
             self.app._copy_sanitized()
             append.assert_not_called()
-            self.review()
+            self.sanitize()
             self.app._copy_sanitized()
             append.assert_called_once_with(self.app._result)
             self.app.reverse_input.insert("1.0", self.app._result)
@@ -415,7 +404,7 @@ class GuiTests(unittest.TestCase):
             tuple(map(int, canvas.cget("scrollregion").split())), canvas.bbox(window)
         )
 
-    def test_default_window_shows_all_panes_and_review_actions_without_scrolling(self):
+    def test_default_window_shows_all_panes_and_actions_without_scrolling(self):
         self.root.deiconify()
         self.root.update()
         canvas = self.app._canvas
@@ -423,7 +412,7 @@ class GuiTests(unittest.TestCase):
         self.assertLessEqual(self.app.winfo_reqwidth(), canvas.winfo_width())
         for widget in (
             self.app.source, self.app.preview, self.app.reverse_input,
-            self.app.restored_output, self.app.sanitize_button, self.app.review_button,
+            self.app.restored_output, self.app.sanitize_button,
             self.app.export_button,
         ):
             with self.subTest(widget=str(widget)):
@@ -436,10 +425,113 @@ class GuiTests(unittest.TestCase):
         self.root.update()
         self.assertGreater(self.app.winfo_height(), canvas.winfo_height())
 
+    def test_work_mode_expands_panes_and_preserves_settings_results_and_reverse_lookup(self):
+        self.root.deiconify()
+        self.source("avery@example.com Project Sample")
+        self.app.scope.set("demo")
+        self.app.terms.insert("1.0", "Project Sample")
+        self.app.manual_original.set("avery@example.com")
+        self.app.manual_replacement.set("fictional-user")
+        self.app._save_manual_rule()
+        self.root.update()
+        self.sanitize()
+        result = self.app._result
+        self.assertIn("fictional-user", result)
+        self.assertNotIn("Project Sample", result)
+        self.app.reverse_input.insert("1.0", "Get-Mailbox -Identity fictional-user")
+        self.root.update()
+        self.app._restore()
+        restored = self.app._restored
+        self.assertEqual(restored, "Get-Mailbox -Identity avery@example.com")
+        revision = self.app._revision
+        original_height = self.app.source.winfo_height()
+        original_grids = [widget.grid_info() for widget in self.app._settings_widgets]
+        for enabled in (True, False, True, False):
+            with self.subTest(work_mode=enabled):
+                self.app.work_mode.set(enabled)
+                self.app._toggle_work_mode()
+                self.root.update()
+                for widget in self.app._settings_widgets:
+                    self.assertEqual(bool(widget.winfo_ismapped()), not enabled)
+                if enabled:
+                    self.assertGreater(self.app.source.winfo_height(), original_height + 100)
+                else:
+                    self.assertEqual(
+                        [widget.grid_info() for widget in self.app._settings_widgets], original_grids
+                    )
+                self.assertEqual(self.app._revision, revision)
+                self.assertEqual(self.app._result, result)
+                self.assertEqual(self.app.preview.get("1.0", "end-1c"), result)
+                self.assertEqual(self.app._restored, restored)
+                self.assertEqual(str(self.app.copy_button["state"]), "normal")
+                self.assertEqual(str(self.app.export_button["state"]), "normal")
+                self.assertEqual(self.app.key.get(), KEY.hex())
+                self.assertEqual(self.app.scope.get(), "demo")
+                self.assertEqual(self.app.terms.get("1.0", "end-1c"), "Project Sample")
+                self.assertEqual(
+                    self.app._manual_rules,
+                    {"avery@example.com": ("avery@example.com", "fictional-user")},
+                )
+        self.app.work_mode.set(True)
+        self.app._toggle_work_mode()
+        self.sanitize()
+        self.assertEqual(self.app._result, result)
+
+    def test_work_mode_keeps_actions_visible_at_minimum_size_and_accepts_pending_result(self):
+        self.root.deiconify()
+        self.root.geometry("940x720")
+        self.source("avery@example.com")
+        future = Future()
+        with patch.object(self.app._executor, "submit", return_value=future):
+            self.app._sanitize()
+        self.assertEqual(str(self.app.export_button["state"]), "disabled")
+        self.assertEqual(str(self.app.copy_button["state"]), "disabled")
+        self.app._canvas.yview_moveto(1)
+        self.app.work_mode.set(True)
+        self.app._toggle_work_mode()
+        self.root.update()
+        self.assertLessEqual(self.app.winfo_reqheight(), self.app._canvas.winfo_height())
+        self.assertLessEqual(self.app.winfo_reqwidth(), self.app._canvas.winfo_width())
+        self.assertEqual(self.app._canvas.yview()[0], 0)
+        future.set_result("synthetic-sanitized-output")
+        self.sanitize()
+        self.assertEqual(self.app._result, "synthetic-sanitized-output")
+        for widget in (
+            self.app.source, self.app.preview, self.app.reverse_input,
+            self.app.restored_output, self.app.sanitize_button, self.app.export_button,
+            self.app.copy_button, self.app.copy_restored_button,
+        ):
+            self.assertTrue(widget.winfo_ismapped())
+            self.assertLessEqual(
+                widget.winfo_rooty() + widget.winfo_height(),
+                self.app._canvas.winfo_rooty() + self.app._canvas.winfo_height(),
+            )
+        self.assertEqual(str(self.app.export_button["state"]), "normal")
+        self.app.source.insert("end", " changed")
+        self.root.update()
+        self.assertIsNone(self.app._result)
+        self.assertEqual(str(self.app.export_button["state"]), "disabled")
+        self.assertEqual(str(self.app.copy_button["state"]), "disabled")
+
+    def test_export_rejects_input_changed_while_save_dialog_is_open(self):
+        self.source("avery@example.com")
+        self.sanitize()
+
+        def change_input(**_):
+            self.app.scope.set("changed")
+            return "unused-output.txt"
+
+        with (
+            patch("pseudonym.gui.filedialog.asksaveasfilename", side_effect=change_input),
+            patch("pseudonym.gui.write_output") as write,
+        ):
+            self.app._export()
+        write.assert_not_called()
+        self.error_dialog.assert_called_once()
+
     def test_theme_switch_updates_controls_and_editors_without_invalidating_work(self):
         self.source("avery@contoso.com")
         self.sanitize()
-        self.review()
         result = self.app._result
         revision = self.app._revision
         light_background = self.app.source.cget("background")
@@ -464,7 +556,7 @@ class GuiTests(unittest.TestCase):
                 self.assertEqual(field == light_background, not dark)
                 self.assertEqual(self.app._result, result)
                 self.assertEqual(self.app._revision, revision)
-                self.assertTrue(self.app.reviewed.get())
+                self.assertEqual(str(self.app.export_button["state"]), "normal")
                 self.assertEqual(str(self.app.copy_button["state"]), "normal")
                 self.assertEqual(str(self.app.preview["state"]), "disabled")
             self.app.dark_mode.set(True)
@@ -480,7 +572,6 @@ class GuiTests(unittest.TestCase):
     def test_selecting_custom_template_changes_field_types_and_invalidates_preview(self):
         self.source("Ticket : 12345678-9abc-4def-8123-123456789abc\nDetails : raw-marker")
         self.sanitize()
-        self.review()
         template = Template(
             "Application", (FieldRule("Ticket", FieldType.GUID), FieldRule("Details", FieldType.OTHER)),
             detect=(),
@@ -488,7 +579,7 @@ class GuiTests(unittest.TestCase):
         with patch.object(Path, "open", side_effect=AssertionError("Unexpected persistence")):
             self.app._apply_template(template)
             self.assertIsNone(self.app._result)
-            self.assertFalse(self.app.reviewed.get())
+            self.assertEqual(str(self.app.export_button["state"]), "disabled")
             self.sanitize()
         self.assertEqual(self.app.template_name.get(), "Application")
         self.assertNotIn("raw-marker", self.app.preview.get("1.0", "end-1c"))

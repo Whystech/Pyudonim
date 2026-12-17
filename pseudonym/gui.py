@@ -61,7 +61,7 @@ class PseudonymApp(ttk.Frame):
         self._templates = dict(BUILTIN_TEMPLATES)
         self.show_key = tk.BooleanVar(value=False)
         self.dark_mode = tk.BooleanVar(value=False)
-        self.reviewed = tk.BooleanVar(value=False)
+        self.work_mode = tk.BooleanVar(value=False)
         self.manual_original = tk.StringVar()
         self.manual_replacement = tk.StringVar()
         self._manual_rules: dict[str, tuple[str, str]] = {}
@@ -207,17 +207,21 @@ class PseudonymApp(ttk.Frame):
         header = ttk.Frame(self)
         header.grid(row=0, column=0, sticky="ew", pady=(0, 10))
         header.columnconfigure(0, weight=1)
-        ttk.Label(header, text="Pyudonim", style="Title.TLabel").grid(sticky="w")
+        ttk.Label(header, text="Pyudonim", style="Title.TLabel").grid(row=0, column=0, rowspan=2, sticky="w")
         ttk.Checkbutton(
             header, text="Dark mode", variable=self.dark_mode, command=self._apply_theme
         ).grid(row=0, column=1, sticky="e", padx=(12, 0))
-        ttk.Label(
+        ttk.Checkbutton(
+            header, text="Work mode", variable=self.work_mode, command=self._toggle_work_mode
+        ).grid(row=1, column=1, sticky="e", padx=(12, 0))
+        warning = ttk.Label(
             self,
             text="Pseudonymization is not anonymization. Names, free text, and unknown secrets "
             "can remain. Review every output.",
             style="Warning.TLabel",
             wraplength=1060,
-        ).grid(row=1, column=0, sticky="ew", pady=(0, 10))
+        )
+        warning.grid(row=1, column=0, sticky="ew", pady=(0, 10))
 
         settings = ttk.LabelFrame(self, text="Transformation settings")
         settings.grid(row=2, column=0, sticky="ew", pady=(0, 12))
@@ -259,6 +263,7 @@ class PseudonymApp(ttk.Frame):
 
         rules = ttk.Notebook(self)
         self.rules = rules
+        self._settings_widgets = (warning, settings, rules)
         rules.grid(row=3, column=0, sticky="ew", pady=(0, 12))
         terms_frame = ttk.Frame(rules, padding=8)
         rules.add(terms_frame, text="Sensitive terms / fields")
@@ -320,7 +325,7 @@ class PseudonymApp(ttk.Frame):
         self.preview.configure(state="disabled")
         self.preview.grid(row=0, column=0, sticky="nsew")
         self.copy_button = ttk.Button(
-            preview_frame, text="Copy reviewed output", command=self._copy_sanitized, state="disabled"
+            preview_frame, text="Copy sanitized output", command=self._copy_sanitized, state="disabled"
         )
         self.copy_button.grid(row=1, column=0, sticky="e", pady=(8, 0))
         reverse_frame = ttk.LabelFrame(reverse_panes, text="3. Reverse lookup input")
@@ -354,20 +359,20 @@ class PseudonymApp(ttk.Frame):
         )
         self.sanitize_button.grid(row=0, column=2)
         self.export_button = ttk.Button(
-            actions, text="Export reviewed copy...", command=self._export, state="disabled"
+            actions, text="Export sanitized copy...", command=self._export, state="disabled"
         )
         self.export_button.grid(row=0, column=4, sticky="e")
-        self.review_button = ttk.Checkbutton(
-            self,
-            text="Content reviewed for sensitive information.",
-            variable=self.reviewed,
-            command=self._review_changed,
-            state="disabled",
-        )
-        self.review_button.grid(row=6, column=0, sticky="w", pady=(0, 8))
         ttk.Label(self, textvariable=self.status, style="Subtitle.TLabel", wraplength=1060).grid(
-            row=7, column=0, sticky="w"
+            row=6, column=0, sticky="w"
         )
+
+    def _toggle_work_mode(self) -> None:
+        for widget in self._settings_widgets:
+            if self.work_mode.get():
+                widget.grid_remove()
+            else:
+                widget.grid()
+        self.after_idle(self._canvas.yview_moveto, 0)
 
     @staticmethod
     def _text_widget(parent: tk.Misc, *, height: int = 12) -> ScrolledText:
@@ -409,8 +414,6 @@ class PseudonymApp(ttk.Frame):
     def _invalidate(self) -> None:
         self._revision += 1
         self._result = None
-        self.reviewed.set(False)
-        self.review_button.configure(state="disabled")
         self.export_button.configure(state="disabled")
         self.copy_button.configure(state="disabled")
         self._clear_restored()
@@ -662,15 +665,11 @@ class PseudonymApp(ttk.Frame):
             self._reverse_lookup.merge(engine.reverse_lookup)
         self._result_format = format
         self._set_preview(result)
-        self.review_button.configure(state="normal")
+        self.export_button.configure(state="normal")
+        self.copy_button.configure(state="normal")
         self.status.set(
             f"{format.upper()} preview ready. Review for missed sensitive content before export."
         )
-
-    def _review_changed(self) -> None:
-        enabled = self._result is not None and self.reviewed.get()
-        self.export_button.configure(state="normal" if enabled else "disabled")
-        self.copy_button.configure(state="normal" if enabled else "disabled")
 
     def _restore(self) -> None:
         self._clear_restored()
@@ -712,8 +711,8 @@ class PseudonymApp(ttk.Frame):
         self.status.set("Output copied. Windows clipboard history or sync may retain this content.")
 
     def _copy_sanitized(self) -> None:
-        if self._result is None or not self.reviewed.get():
-            self._error("Sanitize and review the current preview before copying.")
+        if self._result is None:
+            self._error("Sanitize the current input before copying.")
             return
         self._copy_text(self._result)
 
@@ -735,14 +734,14 @@ class PseudonymApp(ttk.Frame):
         self._copy_text(result)
 
     def _export(self) -> None:
-        if self._result is None or not self.reviewed.get():
-            self._error("Sanitize the current input and review the preview before exporting.")
+        if self._result is None:
+            self._error("Sanitize the current input before exporting.")
             return
         result = self._result
         revision = self._revision
         selected = filedialog.asksaveasfilename(
             parent=self.root,
-            title="Export reviewed copy - choose a new filename",
+            title="Export sanitized copy - choose a new filename",
             initialfile=f"sanitized.{self._result_format}",
             defaultextension=f".{self._result_format}",
             filetypes=[("Sanitized file", f"*.{self._result_format}")],
@@ -750,8 +749,8 @@ class PseudonymApp(ttk.Frame):
         )
         if not selected:
             return
-        if revision != self._revision or not self.reviewed.get():
-            self._error("Input or review state changed. Sanitize and review again.")
+        if revision != self._revision:
+            self._error("Input or settings changed. Sanitize again before exporting.")
             return
         try:
             write_output(Path(selected), result)
@@ -761,7 +760,7 @@ class PseudonymApp(ttk.Frame):
                 "never overwritten; a partial sanitized file may remain after an I/O failure."
             )
             return
-        self.status.set("Reviewed copy exported. Sharing still requires organizational approval.")
+        self.status.set("Sanitized copy exported. Review before sharing; organizational approval is still required.")
 
     def _error(self, message: str) -> None:
         self.status.set(message)

@@ -54,11 +54,17 @@ The v0.1.1 artifacts are in `releases\v0.1.1`.
 4. Click **Open file...**, or paste into **Original input**.
    For pasted content, choose the correct **Input format** yourself.
 5. Click **Sanitize**. Inspect **Sanitized preview** for anything still sensitive.
-6. Tick the review checkbox, then **Copy reviewed output** or
-   **Export reviewed copy...** to a new file.
+6. After reviewing the preview, **Copy sanitized output** or
+   **Export sanitized copy...** to a new file. There is no review checkbox.
 
 Changing input or transformation settings clears the preview and requires a
 new review. Use **Dark mode** in the header to change the appearance.
+
+Enable **Work mode**, below **Dark mode**, to hide the settings, extra rules,
+and warning banner and give the four input/output panes more space. Their action
+buttons remain available. Your settings, rules, content, and session mappings stay
+unchanged; turn Work mode off to adjust settings. Copy and export become available
+after a successful sanitization and are disabled again when input or settings change.
 
 ### Choose the right template
 
